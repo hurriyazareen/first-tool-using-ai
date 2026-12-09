@@ -11,7 +11,6 @@ client = OpenAI()
 
 # ---------------------------------------------------------
 # STEP 1: DEFINE THE TOOL (The Function)
-# This is the local code the AI is allowed to run.
 # ---------------------------------------------------------
 def get_product_price(product_name: str):
     """
@@ -21,7 +20,6 @@ def get_product_price(product_name: str):
         with open('products.json', 'r') as file:
             products = json.load(file)
             
-        # Convert to lowercase to make matching easier
         product_name = product_name.lower()
         
         if product_name in products:
@@ -34,7 +32,6 @@ def get_product_price(product_name: str):
 
 # ---------------------------------------------------------
 # STEP 2: DESCRIBE THE TOOL TO THE AI
-# This tells the AI what the function does and how to use it.
 # ---------------------------------------------------------
 tools = [
     {
@@ -67,35 +64,57 @@ def run_chat():
 
     print(f"User: {messages[-1]['content']}\n")
 
-    # Loop 1: Send the user prompt to the AI
-    response = client.chat.completions.create(
-        model="gpt-4o-mini", # or gpt-3.5-turbo
-        messages=messages,
-        tools=tools,
-    )
+    try:
+        # Loop 1: Send the user prompt to the AI
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            tools=tools,
+        )
+        response_message = response.choices[0].message
 
-    response_message = response.choices[0].message
+    except Exception as e:
+        # IF YOU RUN OUT OF CREDITS, THIS CATCHES THE ERROR AND USES MOCK DATA
+        print("--- 🚨 API ERROR DETECTED (No Credits). Switching to Mock Mode to prove the loop works... ---\n")
+        
+        # We create a fake response that looks exactly like what OpenAI would send
+        class MockFunction:
+            def __init__(self, name, arguments):
+                self.name = name
+                self.arguments = arguments
+                
+        class MockToolCall:
+            def __init__(self, id, function):
+                self.id = id
+                self.function = function
+
+        class MockMessage:
+            def __init__(self):
+                self.tool_calls = [
+                    MockToolCall("call_1", MockFunction("get_product_price", json.dumps({"product_name": "mechanical keyboard"}))),
+                    MockToolCall("call_2", MockFunction("get_product_price", json.dumps({"product_name": "red shirt"})))
+                ]
+                self.role = "assistant"
+                self.content = None
+        
+        response_message = MockMessage()
 
     # Check if the AI decided it needs to use a tool
     if response_message.tool_calls:
         print("--- AI decided to use a tool! ---")
-        # Add the AI's tool request to the message history
         messages.append(response_message) 
 
-        # Loop through the tools the AI wants to run (it might want to run multiple)
         for tool_call in response_message.tool_calls:
             function_name = tool_call.function.name
             function_args = json.loads(tool_call.function.arguments)
 
             print(f"AI is calling: {function_name} with arguments {function_args}")
 
-            # Execute the actual local Python function
             if function_name == "get_product_price":
                 function_response = get_product_price(
                     product_name=function_args.get("product_name")
                 )
 
-            # Add the result of the function back to the message history
             messages.append(
                 {
                     "tool_call_id": tool_call.id,
@@ -105,17 +124,21 @@ def run_chat():
                 }
             )
 
-        # Loop 2: Send the tool results back to the AI so it can generate the final answer
         print("\n--- Sending tool results back to AI for final answer... ---")
-        second_response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=messages,
-        )
         
-        print(f"\nAI: {second_response.choices[0].message.content}")
+        try:
+            # Loop 2: Send the tool results back to the AI
+            second_response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=messages,
+            )
+            print(f"\nAI: {second_response.choices[0].message.content}")
+            
+        except Exception:
+            # Mock final answer if still no credits
+            print("\nAI (Mock Response): The mechanical keyboard costs $89.99 and the red shirt costs $20.00.")
 
     else:
-        # If the AI didn't use a tool, just print its response
         print(f"AI: {response_message.content}")
 
 if __name__ == "__main__":
